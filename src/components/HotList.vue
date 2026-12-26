@@ -18,10 +18,10 @@
           />
           <n-text class="name-text">{{ hotData.label }}</n-text>
         </div>
-        <n-text v-if="hotListData?.type" class="subtitle" :depth="2">
-          {{ hotListData.type }}
+        <n-text v-if="hotListData" class="subtitle" :depth="2" :title="hotListData.description">
+          {{ boardLabel(hotListData) }}
         </n-text>
-        <n-skeleton v-else width="60px" text round />
+        <n-skeleton v-else-if="!loadingError" width="60px" text round />
       </n-space>
     </template>
     <n-scrollbar class="news-list" ref="scrollbarRef">
@@ -29,9 +29,9 @@
         <div v-if="loadingError" class="error">
           <n-result
             size="small"
-            status="500"
-            title="哎呀，加载失败了"
-            description="生活总会遇到不如意的事情"
+            status="warning"
+            title="暂时无法加载"
+            description="请检查网络，或稍后重试"
             style="margin-top: 40px"
           />
           <n-button
@@ -39,7 +39,7 @@
             secondary
             strong
             round
-            @click.stop="getHotListsData(hotData.name)"
+            @click.stop="getHotListsData(true)"
           >
             <template #icon>
               <n-icon :component="Refresh" />
@@ -47,14 +47,14 @@
             重试
           </n-button>
         </div>
-        <div v-else-if="!hotListData || listLoading" class="loading">
+        <div v-else-if="!hotListData" class="loading">
           <n-skeleton text round :repeat="10" height="20px" />
         </div>
         <div v-else class="lists" :id="hotData.name + 'Lists'">
           <div
             class="item"
             v-for="(item, index) in hotListData.data.slice(0, 15)"
-            :key="item"
+            :key="item.url"
           >
             <n-text
               class="num"
@@ -73,7 +73,7 @@
             <n-text
               :style="{ fontSize: store.listFontSize + 'px' }"
               class="text"
-              @click.stop="jumpLink(item)"
+              @click.stop="openArticle(item, store.linkOpenType)"
             >
               {{ item.title }}
             </n-text>
@@ -83,15 +83,15 @@
     </n-scrollbar>
     <template #footer>
       <Transition name="fade" mode="out-in">
-        <template v-if="!hotListData">
+        <template v-if="!hotListData && !loadingError">
           <div class="loading">
             <n-skeleton text round />
           </div>
         </template>
-        <template v-else>
+        <template v-else-if="hotListData">
           <div class="message">
             <n-text class="time" :depth="3" v-if="updateTime">
-              {{ updateTime }}
+              {{ hotListData.stale ? "缓存 · " : "" }}{{ updateTime }}
             </n-text>
             <n-text class="time" :depth="3" v-else> 获取失败 </n-text>
             <n-space class="controls">
@@ -102,6 +102,7 @@
                     secondary
                     strong
                     round
+                    :aria-label="hotData.label + '查看更多'"
                     @click.stop="toList"
                   >
                     <template #icon>
@@ -118,6 +119,9 @@
                     secondary
                     strong
                     round
+                    class="refresh-board"
+                    :aria-label="'刷新' + hotData.label"
+                    :loading="listLoading"
                     @click.stop="getNewData"
                   >
                     <template #icon>
@@ -136,8 +140,10 @@
 </template>
 
 <script setup>
-import { Refresh, More } from "@icon-park/vue-next";
+import Refresh from "@icon-park/vue-next/es/icons/Refresh";
+import More from "@icon-park/vue-next/es/icons/More";
 import { getHotLists } from "@/api";
+import { boardLabel, openArticle } from "@/api/boards.mjs";
 import { formatTime } from "@/utils/getTime";
 import { mainStore } from "@/store";
 import { useRouter } from "vue-router";
@@ -153,7 +159,11 @@ const props = defineProps({
 });
 
 // 更新时间
-const updateTime = ref(null);
+const updateTime = computed(() => {
+  const current = store.timeData?.time;
+  const timestamp = hotListData.value?.updateTime;
+  return current && timestamp ? formatTime(timestamp) : "";
+});
 
 // 刷新按钮数据
 const lastClickTime = ref(
@@ -166,56 +176,39 @@ const scrollbarRef = ref(null);
 const listLoading = ref(false);
 const loadingError = ref(false);
 
-// 获取热榜数据
-const getHotListsData = async (name, isNew = false) => {
+// 刷新时保留上一次有效结果，失败后允许立即重试。
+const getHotListsData = async (isNew = false) => {
+  if (listLoading.value) return;
+  listLoading.value = true;
+  loadingError.value = false;
+  const { name, params } = props.hotData;
   try {
-    // hotListData.value = null;
-    loadingError.value = false;
-    const item = store.newsArr.find((item) => item.name == name);
-    const result = await getHotLists(item.name, isNew, item.params);
-    // console.log(result);
-    if (result.code === 200) {
-      listLoading.value = false;
-      hotListData.value = result;
-      // 滚动至顶部
-      if (scrollbarRef.value) {
-        scrollbarRef.value.scrollTo({ position: "top", behavior: "smooth" });
+    const result = await getHotLists(name, isNew, params);
+    hotListData.value = result;
+    scrollbarRef.value?.scrollTo({ top: 0, behavior: "smooth" });
+    if (isNew && !result.stale) {
+      lastClickTime.value = Date.now();
+      try {
+        localStorage.setItem(name + "Btn", String(lastClickTime.value));
+      } catch {
+        // The in-memory cooldown also works if storage is unavailable.
       }
+    }
+  } catch {
+    if (hotListData.value) {
+      hotListData.value = { ...hotListData.value, stale: true };
+      $message.warning(props.hotData.label + "刷新失败，已保留上次内容");
     } else {
       loadingError.value = true;
-      $message.error(result.title + result.message);
     }
-  } catch (error) {
-    loadingError.value = true;
-    $message.error("热榜加载失败，请重试");
+  } finally {
+    listLoading.value = false;
   }
 };
 
-// 获取最新数据
 const getNewData = () => {
-  const now = Date.now();
-  if (now - lastClickTime.value > 60000) {
-    // 点击事件
-    listLoading.value = true;
-    getHotListsData(props.hotData.name, true);
-    // 更新最后一次点击时间
-    lastClickTime.value = now;
-    localStorage.setItem(`${props.hotData.name}Btn`, now);
-  } else {
-    // 不执行点击事件
-    $message.info("请稍后再刷新");
-  }
-};
-
-// 链接跳转
-const jumpLink = (data) => {
-  if (!data.url || !data.mobileUrl) return $message.error("链接不存在");
-  const url = window.innerWidth > 680 ? data.url : data.mobileUrl;
-  if (store.linkOpenType === "open") {
-    window.open(url, "_blank");
-  } else if (store.linkOpenType === "href") {
-    window.location.href = url;
-  }
+  if (Date.now() - lastClickTime.value <= 60000) return $message.info("请稍后再刷新");
+  getHotListsData(true);
 };
 
 // 前往全部列表
@@ -232,36 +225,18 @@ const toList = () => {
   }
 };
 
-// 判断列表是否显示
-const checkListShow = () => {
-  const typeName = props.hotData.name;
-  const listId = "hot-list-" + typeName;
-  const listDom = document.getElementById(listId);
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (entry.isIntersecting) {
-        console.log(`👀 ${typeName} 可见，开始加载`);
-        getHotListsData(props.hotData.name);
-        observer.unobserve(entry.target);
-      }
-    });
-  });
-  observer.observe(listDom);
-};
-
-// 实时改变更新时间
-watch(
-  () => store.timeData,
-  () => {
-    if (hotListData.value) {
-      updateTime.value = formatTime(hotListData.value.updateTime);
-    }
-  }
-);
-
+let observer;
 onMounted(() => {
-  checkListShow();
+  const card = document.getElementById("hot-list-" + props.hotData.name);
+  if (!card || !window.IntersectionObserver) return getHotListsData();
+  observer = new IntersectionObserver((entries) => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    observer.disconnect();
+    getHotListsData();
+  });
+  observer.observe(card);
 });
+onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <style lang="scss" scoped>

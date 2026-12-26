@@ -6,7 +6,7 @@
         size="large"
         class="tag"
         v-for="item in store.newsArr.filter((item) => item.show)"
-        :key="item"
+        :key="item.name"
         :type="item.name === listType ? 'primary' : 'default'"
         @click="changeType(item.name)"
       >
@@ -19,7 +19,8 @@
     <n-card class="card">
       <template #header>
         <Transition name="fade" mode="out-in">
-          <template v-if="!listData">
+          <n-text v-if="loadError">{{ currentBoard?.label || "榜单" }}</n-text>
+          <template v-else-if="!listData">
             <div class="loading" style="height: 60px">
               <n-skeleton text round height="40px" />
             </div>
@@ -32,7 +33,7 @@
               <div class="name">
                 <n-text class="title">{{ listData.title }}</n-text>
                 <n-text class="subtitle" :depth="3">
-                  {{ listData.subtitle }}
+                  {{ boardLabel(listData) }}
                 </n-text>
               </div>
               <div class="data">
@@ -40,16 +41,21 @@
                   v-if="listData.total"
                   :depth="3"
                   class="total"
-                  v-html="listData.total"
+                  v-text="listData.total"
                 />
-                <n-text :depth="3" class="time" v-html="updateTime" />
+                <n-text :depth="3" class="time" :title="listData.description" v-text="updateTime" />
               </div>
             </div>
           </template>
         </Transition>
       </template>
       <Transition name="fade" mode="out-in">
-        <template v-if="!listData">
+        <n-result v-if="loadError" status="warning" title="榜单暂时无法加载">
+          <template #footer>
+            <n-button @click="loadBoard(true)">重试</n-button>
+          </template>
+        </n-result>
+        <template v-else-if="!listData">
           <div class="loading" style="flex-direction: column">
             <n-skeleton
               text
@@ -68,8 +74,8 @@
                   pageNumber * 20 - 20,
                   pageNumber * 20
                 )"
-                :key="item"
-                @click="jumpLink(item)"
+                :key="item.url"
+                @click="openArticle(item, store.linkOpenType)"
               >
                 <template #prefix>
                   <n-text
@@ -89,18 +95,18 @@
                   </n-text>
                 </template>
                 <div class="text">
-                  <n-text class="title" v-html="item.title" />
+                  <n-text class="title" v-text="item.title" />
                   <n-text
                     v-if="item.desc"
                     class="desc"
                     :depth="3"
-                    v-html="item.desc"
+                    v-text="item.desc"
                   />
                 </div>
                 <div class="message">
                   <div class="hot" v-if="item.hot">
                     <n-icon :depth="3" :component="Fire" />
-                    <n-text class="hot-text" :depth="3" v-html="item.hot" />
+                    <n-text class="hot-text" :depth="3" v-text="item.hot" />
                   </div>
                 </div>
               </n-list-item>
@@ -110,7 +116,8 @@
               :page-slot="5"
               :item-count="listData.data.length"
               :page-sizes="[20]"
-              v-model:page="pageNumber"
+              :page="pageNumber"
+              @update:page="changePage"
             />
           </div>
         </template>
@@ -120,102 +127,68 @@
 </template>
 
 <script setup>
-import { Fire } from "@icon-park/vue-next";
+import Fire from "@icon-park/vue-next/es/icons/Fire";
 import { mainStore } from "@/store";
 import { useRouter } from "vue-router";
 import { formatTime } from "@/utils/getTime";
 import { getHotLists } from "@/api";
+import { boardLabel, openArticle } from "@/api/boards.mjs";
 
 const router = useRouter();
 const store = mainStore();
 
-const updateTime = ref(null);
-const listType = ref(
-  router.currentRoute.value.query.type || store.newsArr[0].name
-);
-const pageNumber = ref(
-  router.currentRoute.value.query.page
-    ? Number(router.currentRoute.value.query.page)
-    : 1
-);
-const listData = ref(null);
-
-// 获取热榜数据
-const getHotListsData = async (name, isNew = false) => {
-  listData.value = null;
-  const item = store.newsArr.find((item) => item.name == name)
-  getHotLists(item.name, isNew, item.params).then((res) => {
-    console.log(res);
-    if (res.code === 200) {
-      listData.value = res;
-    } else {
-      $message.error(res.message);
-    }
-  });
-};
-
-// 链接跳转
-const jumpLink = (data) => {
-  if (!data.url || !data.mobileUrl) return $message.error("链接不存在");
-  const url = window.innerWidth > 680 ? data.url : data.mobileUrl;
-  if (store.linkOpenType === "open") {
-    window.open(url, "_blank");
-  } else if (store.linkOpenType === "href") {
-    window.location.href = url;
-  }
-};
-
-// 切换类别
-const changeType = (type) => {
-  router.push({
-    path: "/list",
-    query: {
-      type,
-      page: 1,
-    },
-  });
-};
-
-// 实时改变更新时间
-watch(
-  () => store.timeData,
-  () => {
-    if (listData.value) {
-      updateTime.value = formatTime(listData.value.updateTime);
-    }
-  }
-);
-
-// 页数变化
-watch(
-  () => pageNumber.value,
-  (val) => {
-    router.push({
-      path: "/list",
-      query: {
-        type: listType.value,
-        page: val,
-      },
-    });
-    document.querySelector(".n-back-top")?.click();
-  }
-);
-
-// 类别变化
-watch(
-  () => router.currentRoute.value,
-  (val) => {
-    if (val.name === "list") {
-      listType.value = val.query.type;
-      pageNumber.value = Number(val.query.page);
-      getHotListsData(listType.value);
-    }
-  }
-);
-
-onMounted(() => {
-  getHotListsData(listType.value);
+const currentBoard = computed(() => {
+  const name = router.currentRoute.value.query.type;
+  const items = store.newsArr.length ? store.newsArr : store.defaultNewsArr;
+  return items.find(item => item.name === name) || items.find(item => item.show);
 });
+const listType = computed(() => currentBoard.value?.name);
+const listData = ref(null);
+const loadError = ref(false);
+const updateTime = computed(() => {
+  const current = store.timeData?.time;
+  const data = listData.value;
+  if (!current || !data?.updateTime) return "";
+  return (data.stale ? "缓存 · " : "") + formatTime(data.updateTime);
+});
+const pageNumber = computed(() => {
+  const page = Number(router.currentRoute.value.query.page);
+  const pages = Math.ceil((listData.value?.data.length || 1) / 20);
+  return Number.isInteger(page) && page > 0 ? Math.min(page, pages) : 1;
+});
+
+let requestNumber = 0;
+const loadBoard = async (refresh = false) => {
+  const request = ++requestNumber;
+  const item = currentBoard.value;
+  listData.value = null;
+  loadError.value = false;
+  try {
+    if (!item) throw new Error("没有可用的榜单");
+    const result = await getHotLists(item.name, refresh, item.params);
+    if (request === requestNumber) listData.value = result;
+  } catch {
+    if (request === requestNumber) loadError.value = true;
+  }
+};
+
+const changeType = (type) => {
+  router.push({ path: "/list", query: { type, page: 1 } });
+};
+const changePage = (page) => {
+  router.push({ path: "/list", query: { type: listType.value, page } });
+  document.querySelector(".n-back-top")?.click();
+};
+
+// Only changing the board needs a request. Pagination uses the loaded list.
+watch(
+  () => router.currentRoute.value.name === "list" ? listType.value : null,
+  (type) => {
+    if (type !== null) loadBoard();
+    else requestNumber++;
+  },
+  { immediate: true }
+);
 </script>
 
 <style lang="scss" scoped>

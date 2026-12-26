@@ -12,7 +12,7 @@
       <n-grid-item
         class="news-card"
         v-for="(item, index) in store.newsArr.filter((item) => item.show)"
-        :key="item"
+        :key="item.name"
         :style="{ animationDelay: index / 10 + 0.2 + 's' }"
       >
         <HotList :hotData="item" />

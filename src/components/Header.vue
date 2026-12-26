@@ -88,13 +88,11 @@
 </template>
 
 <script setup>
-import {
-  SunOne,
-  Moon,
-  Refresh,
-  SettingTwo,
-  HamburgerButton,
-} from "@icon-park/vue-next";
+import SunOne from "@icon-park/vue-next/es/icons/SunOne";
+import Moon from "@icon-park/vue-next/es/icons/Moon";
+import Refresh from "@icon-park/vue-next/es/icons/Refresh";
+import SettingTwo from "@icon-park/vue-next/es/icons/SettingTwo";
+import HamburgerButton from "@icon-park/vue-next/es/icons/HamburgerButton";
 import { getCurrentTime } from "@/utils/getTime.js";
 import { mainStore } from "@/store";
 import { NText, NIcon } from "naive-ui";

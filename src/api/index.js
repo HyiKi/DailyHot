@@ -1,19 +1,8 @@
-import axios from "@/api/request";
+import request from "@/api/request";
+import { normalizeBoard } from "./boards.mjs";
 
-/**
- * 获取热榜分类数据
- * @param {string} type 热榜分类名称
- * @param {boolean} isNew 是否拉取最新数据
- * @param {object} params 请求参数
- * @returns
- */
-export const getHotLists = (type, isNew = false, params) => {
-  return axios({
-    method: "GET",
-    url: `/${type}`,
-    params: {
-      cache: !isNew,
-      ...params,
-    },
-  });
-};
+export async function getHotLists(type, isNew = false, params) {
+  if (!/^[\w-]+$/.test(type)) throw new Error("榜单名称无效");
+  const { data } = await request.get("/" + type, { params: { ...params, cache: !isNew } });
+  return normalizeBoard(data);
+}
